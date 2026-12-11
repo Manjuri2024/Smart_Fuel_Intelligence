@@ -105,8 +105,7 @@ describe("login page", () => {
     setup(null);
     renderAt("/login");
     expect(await screen.findByRole("link", { name: "Forgot password?" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Create Account" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue as Guest" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Create Account" }).length).toBeGreaterThan(0);    expect(screen.getByRole("button", { name: "Continue as Guest" })).toBeInTheDocument();
   });
 });
 
@@ -206,8 +205,7 @@ describe("guest access", () => {
     for (const label of ["History", "Settings", "AI Assistant"]) {
       await userEvent.click(nav.getByText(label));
       expect(await screen.findByText(SAVE_MESSAGE)).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "Create Account" })).toBeInTheDocument();
-    }
+      expect(screen.getAllByRole("link", { name: "Create Account" }).length).toBeGreaterThan(0);    }
     expect(client.get).not.toHaveBeenCalledWith("/trips", expect.anything());
     expect(client.get).not.toHaveBeenCalledWith("/settings");
   });

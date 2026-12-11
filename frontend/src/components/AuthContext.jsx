@@ -56,10 +56,7 @@ export function AuthProvider({ children }) {
       return user;
     },
     async signUp(body) {
-      const user = await authApi.register(body);
-      sessionStorage.removeItem(GUEST_KEY);
-      apply({ status: "authenticated", user });
-      return user;
+      return await authApi.register(body);
     },
     async signOut() {
       try { await authApi.logout(); } catch { /* the cookie is cleared by the server when reachable */ }

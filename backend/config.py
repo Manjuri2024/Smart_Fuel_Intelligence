@@ -39,6 +39,7 @@ LOGIN_LOCK_MINUTES = int(os.getenv("LOGIN_LOCK_MINUTES", "15"))
 
 # ---- Password reset e-mail -----------------------------------------------------
 RESET_TOKEN_MINUTES = int(os.getenv("RESET_TOKEN_MINUTES", "30"))
+VERIFY_TOKEN_MINUTES = int(os.getenv("VERIFY_TOKEN_MINUTES", "30"))
 SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "").strip()
@@ -46,6 +47,7 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "").strip() or SMTP_USER
 SMTP_USE_TLS = _bool("SMTP_USE_TLS", True)
 # DEVELOPMENT ONLY: print the reset link in the backend terminal when SMTP is not configured.
+DEV_PRINT_VERIFICATION_LINKS = _bool("DEV_PRINT_VERIFICATION_LINKS", True)
 DEV_PRINT_RESET_LINKS = _bool("DEV_PRINT_RESET_LINKS", False)
 
 # ---- Google OAuth --------------------------------------------------------------

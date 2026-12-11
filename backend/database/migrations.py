@@ -8,7 +8,9 @@ USER_COLUMNS_ADDED_IN_1_1 = {
     "account_status": "VARCHAR(12) NOT NULL DEFAULT 'active'",
     "last_login_at": "DATETIME",
 }
-
+USER_COLUMNS_ADDED_IN_1_2 = {
+    "email_verified": "BOOLEAN NOT NULL DEFAULT 1",
+}
 
 def add_missing_columns(cursor, table: str, columns: dict) -> list:
     """Add columns that an older database lacks. Existing rows and data are kept. Returns the names added."""
@@ -22,3 +24,15 @@ def add_missing_columns(cursor, table: str, columns: dict) -> list:
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
             added.append(name)
     return added
+# Fuel price type support (petrol/diesel).
+FUEL_PRICE_COLUMNS_ADDED_IN_1_3 = {
+    "fuel_type": "VARCHAR(10) NOT NULL DEFAULT 'petrol'",
+}
+
+FUEL_ALERT_COLUMNS_ADDED_IN_1_4 = {
+    "last_email_sent_price": "FLOAT",
+}
+FUEL_PRICE_BROADCAST_COLUMNS = {
+    "notification_created": "BOOLEAN NOT NULL DEFAULT 0",
+    "claimed_at": "DATETIME",
+}

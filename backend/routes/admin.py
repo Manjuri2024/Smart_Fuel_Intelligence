@@ -1,4 +1,7 @@
 """Admin area. Every endpoint requires an authenticated user whose role is "admin" (checked on the backend)."""
+import logging
+
+logger = logging.getLogger("fuelwise.admin")
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +11,15 @@ from sqlalchemy.orm import Session
 from backend.auth_service import (LOCAL_EMAIL, config_bool, get_config, log_event, revoke_all_sessions, set_config, utcnow)
 from backend.database.connection import get_db
 from backend.models import schemas
-from backend.models.tables import ActivityLog, AuthSession, Trip, User, Vehicle
+from backend.models.tables import (
+    ActivityLog,
+    AuthSession,
+    FuelPrice,
+    Trip,
+    User,
+    Vehicle,
+)
+from backend.services.fuel_price_broadcast import broadcast_fuel_price_update
 from backend.routes.deps import require_admin
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -84,3 +95,114 @@ def put_app_config(payload: schemas.AdminConfigIn, db: Session = Depends(get_db)
     set_config(db, "registration_open", "true" if payload.registration_open else "false")
     log_event(db, "admin_config_changed", admin.id, detail=f"registration_open={payload.registration_open}")
     return {"registration_open": payload.registration_open}
+
+
+@router.post("/fuel-prices/{fuel_price_id}/broadcast")
+def publish_fuel_price_broadcast(
+    fuel_price_id: int,
+    recipient_user_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Publish a fuel-price update to all eligible users or one test recipient."""
+
+    price = db.get(FuelPrice, fuel_price_id)
+
+    if price is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Fuel-price record not found.",
+        )
+
+    try:
+        result = broadcast_fuel_price_update(
+            db=db,
+            fuel_price_id=fuel_price_id,
+            recipient_user_id=recipient_user_id,
+        )
+
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        )
+
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Fuel-price broadcast failed for price ID %s",
+            fuel_price_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Could not publish fuel-price update.",
+        )
+
+    log_event(
+        db,
+        "admin_fuel_price_broadcast",
+        admin.id,
+        detail=(
+            f"fuel_price_id={fuel_price_id}, "
+            f"recipient_user_id={recipient_user_id}"
+        ),
+    )
+
+    return {
+        "message": "Fuel-price broadcast processed.",
+        "fuel_price_id": fuel_price_id,
+        "broadcast_scope": (
+            "single_recipient"
+            if recipient_user_id is not None
+            else "all_eligible_users"
+        ),
+        "recipient_user_id": recipient_user_id,
+        **result,
+    }
+
+@router.post("/fuel-prices/{fuel_price_id}/broadcast/retry")
+def retry_fuel_price_broadcast(
+    fuel_price_id: int,
+    recipient_user_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Retry failed fuel-price broadcast emails. Admin only."""
+
+    if db.get(FuelPrice, fuel_price_id) is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Fuel-price record not found.",
+        )
+
+    try:
+        result = broadcast_fuel_price_update(
+            db=db,
+            fuel_price_id=fuel_price_id,
+            recipient_user_id=recipient_user_id,
+            retry_failed=True,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        db.rollback()
+        logger.exception("Fuel-price broadcast retry failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retry fuel-price broadcast.",
+        )
+
+    log_event(
+        db,
+        "admin_fuel_price_broadcast_retry",
+        admin.id,
+        detail=f"fuel_price_id={fuel_price_id}, recipient_user_id={recipient_user_id}",
+    )
+
+    return {
+        "message": "Fuel-price broadcast retry processed.",
+        "fuel_price_id": fuel_price_id,
+        **result,
+    }

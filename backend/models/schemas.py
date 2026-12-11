@@ -1,7 +1,7 @@
 """Pydantic request/response schemas with input validation."""
 from datetime import date
 from typing import List, Literal, Optional
-
+from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.security import validate_password_strength
@@ -9,7 +9,31 @@ from backend.security import validate_password_strength
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 VehicleType = Literal["petrol", "electric"]
 
+class FuelPriceAlertCreate(BaseModel):
+    fuel_type: Literal["petrol", "diesel"]
+    target_price: float = Field(gt=0)
+    region: Optional[str] = None
 
+
+class FuelPriceAlertResponse(BaseModel):
+    id: int
+    fuel_type: str
+    target_price: float
+    region: Optional[str] = None
+    is_active: bool
+    last_notified_price: Optional[float] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+class NotificationResponse(BaseModel):
+    id: int
+    title: str
+    message: str
+    notification_type: str
+    is_read: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 # ---- Calculators -------------------------------------------------------------
 class PetrolCalcIn(BaseModel):
     distance_km: float = Field(gt=0, le=100000)
@@ -155,3 +179,5 @@ class PredictIn(BaseModel):
     distance_km: float = Field(gt=0, le=100000)
     efficiency: Optional[float] = Field(None, gt=0, le=1000)
     avg_speed_kmph: Optional[float] = Field(None, gt=0, le=300)
+class AccountDeleteIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)

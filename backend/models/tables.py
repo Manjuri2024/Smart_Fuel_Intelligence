@@ -18,13 +18,18 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(10), default="user", server_default="user")             # user | admin
     auth_provider: Mapped[str] = mapped_column(String(20), default="local", server_default="local")  # local | google
     account_status: Mapped[str] = mapped_column(String(12), default="active", server_default="active")  # active | disabled
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     vehicles = relationship("Vehicle", back_populates="user", cascade="all, delete-orphan")
     trips = relationship("Trip", back_populates="user", cascade="all, delete-orphan")
     settings = relationship("UserSettings", back_populates="user", uselist=False, cascade="all, delete-orphan")
-
+    notifications = relationship(
+        "Notification",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 class Vehicle(Base):
     __tablename__ = "vehicles"
@@ -61,13 +66,68 @@ class Trip(Base):
     vehicle = relationship("Vehicle", back_populates="trips")
 
 
+
 class FuelPrice(Base):
     __tablename__ = "fuel_prices"
+
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    fuel_type: Mapped[str] = mapped_column(
+        String(10),
+        default="petrol",
+        server_default="petrol",
+        nullable=False
+    )
+
     price_per_litre: Mapped[float] = mapped_column(Float)
-    region: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    effective_date: Mapped[date] = mapped_column(Date, default=date.today)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    region: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    effective_date: Mapped[date] = mapped_column(
+        Date,
+        default=date.today
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now()
+    )
+
+class FuelPriceAlert(Base):
+    """User-defined fuel price alert rules."""
+
+    __tablename__ = "fuel_price_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True
+    )
+
+    fuel_type: Mapped[str] = mapped_column(String(10))
+    target_price: Mapped[float] = mapped_column(Float)
+
+    region: Mapped[Optional[str]] = mapped_column(
+        String(100), nullable=True
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
+
+    last_notified_price: Mapped[Optional[float]] = mapped_column(
+        Float, nullable=True
+    )
+    last_email_sent_price: Mapped[Optional[float]] = mapped_column(
+        Float, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now()
+    )
 
 
 class ElectricityTariff(Base):
@@ -119,11 +179,15 @@ class AIConversation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+
 class AuthSession(Base):
     """A login session. Only a SHA-256 hash of the session token is stored."""
     __tablename__ = "auth_sessions"
+
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     remember: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime)
@@ -131,15 +195,33 @@ class AuthSession(Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
-class PasswordResetToken(Base):
-    """Single-use, time-limited reset token. Only the hash is stored."""
-    __tablename__ = "password_reset_tokens"
+class EmailVerificationToken(Base):
+    """Single-use, time-limited email verification token."""
+    __tablename__ = "email_verification_tokens"
+
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class PasswordResetToken(Base):
+    """Single-use, time-limited reset token. Only the hash is stored."""
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
 
 
 class OAuthAccount(Base):
@@ -171,3 +253,102 @@ class AppConfig(Base):
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     value: Mapped[str] = mapped_column(String(255))
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+class Notification(Base):
+    """In-app notifications belonging to a user."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+
+    notification_type: Mapped[str] = mapped_column(
+        String(50),
+        default="fuel_price_alert",
+        nullable=False,
+    )
+
+    is_read: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    user = relationship("User", back_populates="notifications")
+class FuelPriceBroadcastDelivery(Base):
+    """Tracks broadcast email delivery for each user and fuel-price update."""
+
+    __tablename__ = "fuel_price_broadcast_deliveries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    fuel_price_id: Mapped[int] = mapped_column(
+        ForeignKey("fuel_prices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="pending",
+        nullable=False,
+    )
+
+    attempts: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        nullable=False,
+    )
+    notification_created: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+        nullable=False,
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    sent_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime,
+        nullable=True,
+    )
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime,
+        nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "fuel_price_id",
+            "user_id",
+            name="uq_fuel_price_broadcast_user",
+        ),
+    )

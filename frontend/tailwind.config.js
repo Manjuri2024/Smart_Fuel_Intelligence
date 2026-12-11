@@ -1,5 +1,6 @@
 /** FuelWise palette: ink #14171C, charcoal #25282D, deep #37403F, forest #545E56, sage #818576, beige #B6B49F */
 export default {
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{js,jsx}"],
   theme: {
     extend: {

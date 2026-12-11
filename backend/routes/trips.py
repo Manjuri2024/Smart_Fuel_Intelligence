@@ -1,16 +1,19 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
-
+from backend.mailer import send_trip_notification
 from backend.database.connection import get_db
 from backend.models import schemas
 from backend.models.tables import Trip, User, Vehicle
 from backend.calculations.dashboard_stats import trip_to_dict
-from backend.routes.deps import account_required_to_save, get_current_user
-
+from backend.routes.deps import (
+    account_required_to_save,
+    get_current_user,
+    get_or_create_settings,
+)
 router = APIRouter(tags=["trips"])
 
 
@@ -40,28 +43,77 @@ def list_trips(search: Optional[str] = None, vehicle_type: Optional[schemas.Vehi
                         "avg_cost_per_km": round(cost / distance, 2) if distance else None}}
 
 
+
 @router.post("/trips", status_code=201)
-def create_trip(payload: schemas.TripIn, db: Session = Depends(get_db), user: User = Depends(account_required_to_save)):
+def create_trip(
+    payload: schemas.TripIn,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(account_required_to_save),
+):
     data = payload.model_dump()
+
     if data["vehicle_id"] is not None:
-        vehicle = db.query(Vehicle).filter(Vehicle.id == data["vehicle_id"], Vehicle.user_id == user.id).first()
+        vehicle = db.query(Vehicle).filter(
+            Vehicle.id == data["vehicle_id"],
+            Vehicle.user_id == user.id
+        ).first()
+
         if not vehicle:
             raise HTTPException(status_code=404, detail="Vehicle not found.")
+
         if vehicle.vehicle_type != data["vehicle_type"]:
-            raise HTTPException(status_code=422, detail="Vehicle type does not match the selected vehicle.")
+            raise HTTPException(
+                status_code=422,
+                detail="Vehicle type does not match the selected vehicle."
+            )
+
         if data["energy_used"] is None:
-            data["energy_used"] = round(data["distance_km"] / vehicle.efficiency, 3)
+            data["energy_used"] = round(
+                data["distance_km"] / vehicle.efficiency, 3
+            )
+
     if data["energy_used"] is None:
-        raise HTTPException(status_code=422, detail="Provide energy_used, or choose a vehicle so it can be estimated.")
+        raise HTTPException(
+            status_code=422,
+            detail="Provide energy_used, or choose a vehicle so it can be estimated."
+        )
+
     if data["cost"] is None:
         if data["price_per_unit"] is None:
-            raise HTTPException(status_code=422, detail="Provide cost, or price_per_unit so the cost can be calculated.")
-        data["cost"] = round(data["energy_used"] * data["price_per_unit"], 2)
+            raise HTTPException(
+                status_code=422,
+                detail="Provide cost, or price_per_unit so the cost can be calculated."
+            )
+
+        data["cost"] = round(
+            data["energy_used"] * data["price_per_unit"], 2
+        )
+
+    # Save trip first
     trip = Trip(user_id=user.id, **data)
     db.add(trip)
     db.commit()
     db.refresh(trip)
+
+    # Check notification preferences
+    settings = get_or_create_settings(db, user)
+
+    if settings.notifications_enabled and settings.email_alerts:
+        background_tasks.add_task(
+            send_trip_notification,
+            to=user.email,
+            name=user.name,
+            trip_date=trip.trip_date.isoformat(),
+            vehicle_type=trip.vehicle_type,
+            distance_km=trip.distance_km,
+            energy_used=trip.energy_used,
+            cost=trip.cost,
+            price_per_unit=trip.price_per_unit,
+        )
+
     return trip_to_dict(trip)
+
 
 
 @router.get("/trips/{trip_id}")

@@ -7,7 +7,17 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend import config
-from backend.models.tables import ActivityLog, AppConfig, AuthSession, PasswordResetToken, User, UserSettings
+from backend.models.tables import (
+    ActivityLog,
+    AppConfig,
+    AuthSession,
+    PasswordResetToken,
+    User,
+    UserSettings,
+)
+from backend.models.tables import (
+    EmailVerificationToken,
+)
 from backend.security import (generate_token, hash_password, hash_token, validate_password_strength)
 
 logger = logging.getLogger("fuelwise.auth")
@@ -111,7 +121,53 @@ def use_reset_token(db: Session, raw: str) -> Optional[User]:
         return None
     row.used_at = utcnow()
     return user
+# ---- email verification tokens ----------------------------------------------------
 
+def create_verification_token(db: Session, user: User) -> str:
+    """Create a new single-use email verification token."""
+
+    now = utcnow()
+
+    # Invalidate any previous unused verification links
+    db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.used_at.is_(None)
+    ).update({"used_at": now})
+
+    raw, token_hash = generate_token()
+
+    db.add(
+        EmailVerificationToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            created_at=now,
+            expires_at=now + timedelta(minutes=config.VERIFY_TOKEN_MINUTES),
+        )
+    )
+
+    db.commit()
+
+    return raw
+
+
+def use_verification_token(db: Session, raw: str) -> Optional[User]:
+    """Validate a verification token and mark the user's email as verified."""
+
+    row = db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.token_hash == hash_token(raw),
+        EmailVerificationToken.used_at.is_(None),
+        EmailVerificationToken.expires_at > utcnow(),
+    ).first()
+
+    user = db.get(User, row.user_id) if row else None
+
+    if not row or not user or user.account_status != "active":
+        return None
+
+    row.used_at = utcnow()
+    user.email_verified = True
+
+    return user
 
 # ---- app configuration -------------------------------------------------------------
 def get_config(db: Session, key: str) -> str:
@@ -146,15 +202,37 @@ def create_user(db: Session, name: str, email: str, password: Optional[str], pho
 
 
 def bootstrap_admin(db: Session) -> None:
-    """Create the first admin from ADMIN_EMAIL / ADMIN_PASSWORD (only if no such user exists yet)."""
+    """Create or promote the configured administrator account."""
+
     if not config.ADMIN_EMAIL or not config.ADMIN_PASSWORD:
         return
-    if db.query(User).filter(User.email == config.ADMIN_EMAIL).first():
-        return                                  # never changes or promotes an existing account
+
+    user = db.query(User).filter(
+        User.email == config.ADMIN_EMAIL
+    ).first()
+
+    if user:
+        if user.role != "admin":
+            user.role = "admin"
+            db.commit()
+            logger.warning(
+                "Configured account %s promoted to admin.",
+                config.ADMIN_EMAIL
+            )
+        return
+
     try:
         validate_password_strength(config.ADMIN_PASSWORD)
     except ValueError as exc:
-        logger.error("ADMIN_PASSWORD rejected: %s Admin account NOT created.", exc)
+        logger.error("ADMIN_PASSWORD rejected: %s", exc)
         return
-    create_user(db, config.ADMIN_NAME, config.ADMIN_EMAIL, config.ADMIN_PASSWORD, role="admin")
-    logger.warning("Admin account %s created. Remove ADMIN_PASSWORD from backend/.env now.", config.ADMIN_EMAIL)
+
+    create_user(
+        db,
+        config.ADMIN_NAME,
+        config.ADMIN_EMAIL,
+        config.ADMIN_PASSWORD,
+        role="admin"
+    )
+
+    logger.warning("Admin account created: %s", config.ADMIN_EMAIL)
